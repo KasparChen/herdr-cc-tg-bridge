@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync, appendFileSync, mkdirSync } from "fs";
+import { mkdtempSync, realpathSync, symlinkSync, writeFileSync, appendFileSync, mkdirSync } from "fs";
 import { tmpdir, homedir } from "os";
 import { join } from "path";
 import { loadConfig } from "../src/config";
@@ -48,7 +48,7 @@ describe("render", () => {
   test("tool lines", () => {
     expect(toolLine("Bash", { command: "ls -la\necho hi" })).toBe("💻 Running ls -la");
     expect(toolLine("Read", { file_path: join(homedir(), "a/b.md") })).toBe("📖 Reading ~/a/b.md");
-    expect(toolLine("mcp__example__send", {})).toBe("⚙️ lark · send");
+    expect(toolLine("mcp__example__send", {})).toBe("⚙️ example · send");
   });
   test("fmtSecs", () => {
     expect(fmtSecs(12)).toBe("12s");
@@ -103,9 +103,27 @@ describe("outbox", () => {
     const dir = mkdtempSync(join(tmpdir(), "tgb-"));
     mkdirSync(join(dir, "node_modules"));
     for (const n of ["a.png", "b.md", "c.pdf", "node_modules/d.png"]) writeFileSync(join(dir, n), "x");
-    const cfg = { autosendExt: new Set(["png", "pdf"]), stateDir: "/nonexistent" };
+    const cfg = { autoSendFiles: true, autosendExt: new Set(["png", "pdf"]), stateDir: "/nonexistent" };
     const got = pickOutbox([join(dir, "a.png"), join(dir, "b.md"), join(dir, "c.pdf"), join(dir, "a.png"), join(dir, "node_modules/d.png"), join(dir, "missing.png")], cfg);
-    expect(got).toEqual([join(dir, "a.png"), join(dir, "c.pdf")]);
+    expect(got).toEqual([join(dir, "a.png"), join(dir, "c.pdf")].map(p => realpathSync(p)));
+    expect(pickOutbox(got, { ...cfg, autoSendFiles: false })).toEqual([]);
+  });
+  test("resolves links before exclusions, extension checks and deduplication", () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "tgb-")));
+    const cfg = loadConfig({ TELEGRAM_BOT_TOKEN: "t", TG_CHAT_ID: "-1", TG_ALLOWED_USERS: "1",
+      TG_BRIDGE_WORKDIR: dir, TG_AUTO_SEND_FILES: "true", TG_BRIDGE_STATE_DIR: join(dir, "state"),
+      CLAUDE_CONFIG_DIR: join(dir, "config") });
+    const links = ["state", "config", ".git", "node_modules", "config-extra"].map(name => {
+      mkdirSync(join(dir, name));
+      const file = join(dir, name, "item.png"), link = join(dir, name + ".png");
+      writeFileSync(file, "x");
+      symlinkSync(file, link);
+      return link;
+    });
+    const ok = join(dir, "config-extra", "item.png");
+    writeFileSync(join(dir, "data.txt"), "x");
+    symlinkSync(join(dir, "data.txt"), join(dir, "fake.png"));
+    expect(pickOutbox([...links, ok, join(dir, "fake.png")], cfg)).toEqual([ok]);
   });
 });
 
@@ -116,6 +134,8 @@ describe("config", () => {
     expect([...c.allowedUsers]).toEqual([1, 2]);
     expect(c.workdir).toBe(join(homedir(), "x"));
     expect(c.sim).toBe(false);
+    expect(c.autoSendFiles).toBe(false);
+    expect(c.modelUsageLabel).toBe("Model");
   });
 });
 
@@ -174,6 +194,9 @@ describe("usage", () => {
     writeFileSync(join(d, "u.json"), JSON.stringify({ five_hour: { used_percentage: 7.4, resets_at: s + 3600 }, seven_day: { used_percentage: 24, resets_at: s + 86400 * 4 }, updated_at: s - 600 }));
     writeFileSync(join(d, "f.json"), JSON.stringify({ percent: 2, resets_at: s + 86400 * 4, fetched_at: s - 60 }));
     expect(limitsLine({ usageFile: join(d, "u.json"), modelUsageFile: join(d, "f.json") }, now)).toBe("5h 7%（1h0m 后重置） · 7d 24%（4d0h 后重置） · Model 2%（4d0h 后重置）");
+    const cfg = loadConfig({ TELEGRAM_BOT_TOKEN: "t", TG_CHAT_ID: "-1", TG_ALLOWED_USERS: "1",
+      TG_BRIDGE_WORKDIR: d, TG_MODEL_USAGE_FILE: join(d, "f.json"), TG_MODEL_USAGE_LABEL: "Custom" });
+    expect(limitsLine(cfg, now)).toBe("Custom 2%（4d0h 后重置）");
     expect(limitsLine({}, now)).toBe("");
   });
 });

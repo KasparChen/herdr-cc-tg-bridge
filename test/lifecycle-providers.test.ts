@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { appendFileSync, chmodSync, readFileSync, statSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { Store } from "../src/store";
@@ -24,7 +24,7 @@ mock.module("../src/herdr", () => ({
 }));
 const { Lifecycle } = await import("../src/lifecycle");
 const { Watcher } = await import("../src/session");
-const { startControl } = await import("../src/control");
+const { createControl, startControl } = await import("../src/control");
 const { lastExchange } = await import("../src/lifecycle");
 let dir: string, path: string, cfg: ReturnType<typeof loadConfig>, store: Store, life: InstanceType<typeof Lifecycle>;
 let watchers: Map<number, any>, notices: string[], sends: string[], calls: any[], tg: any;
@@ -170,16 +170,96 @@ describe("mixed provider lifecycle (offline)", () => {
     expect(await life.attach("pane", "test-session")).toEqual({ ok: true, thread: 41, already: true });
     expect((await life.attach("pane", "other-session")).ok).toBe(false); // Herdr credited a neighbour's session to this pane
     rollout("other-session", dir);
-    const srv = startControl({ ...cfg, port: 0 }, { ...tg, send: async (thread: number) => { sends.push(String(thread)); return 1; } }, store, {} as any, {} as any, life);
-    const post = (body: any) => fetch(`http://127.0.0.1:${srv.port}/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const args = [{ ...cfg, port: 0 }, { ...tg, send: async (thread: number) => { sends.push(String(thread)); return 1; } }, store, {} as any, {} as any, life] as const;
+    let server: ReturnType<typeof startControl> | undefined;
+    let local: ReturnType<typeof createControl> | undefined;
     try {
+      server = startControl(...args);
+    } catch (e: any) {
+      // Bun reports EADDRINUSE even for ephemeral port 0 when the OS forbids bind.
+      if (e.syscall !== "listen" || !["EADDRINUSE", "EPERM", "EACCES"].includes(e.code)) throw e;
+      console.warn("Loopback listen unavailable. Testing /send in process.");
+      local = createControl(...args);
+      local.publish(cfg.port);
+    }
+    try {
+      const port = server?.port ?? cfg.port;
+      const token = readFileSync(join(cfg.stateDir, `control-${port}.token`), "utf8");
+      const post = (body: any) => {
+        const req = new Request(`http://127.0.0.1:${port}/send`, {
+          method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(body),
+        });
+        return local ? local.fetch(req) : fetch(req);
+      };
       expect((await post({ pane: "pane", session: "other-session", text: "x" })).status).toBe(404);
       expect((await post({ pane: "elsewhere", session: "test-session", text: "x" })).status).toBe(200);
       expect((await post({ pane: "pane", text: "x" })).status).toBe(200); // Claude: by pane, as before
       // a CODEX_THREAD_ID inherited by a Claude pane names no Codex session: by pane, as before
       expect((await post({ pane: "pane", session: "inherited-not-codex", text: "x" })).status).toBe(200);
       expect(sends).toEqual(["41", "41", "41"]);
-    } finally { srv.stop(true); }
+    } finally { server?.stop(true); }
+  });
+  test("both helpers read the port's token, keeping it and JSON off the curl command line", () => {
+    const control = createControl(cfg, tg, store, {} as any, {} as any, life);
+    control.publish(18999);
+    const env = { ...process.env, TG_BRIDGE_STATE_DIR: cfg.stateDir, TG_BRIDGE_PORT: "18999",
+      HERDR_PANE_ID: "test-pane", ANTHROPIC_BASE_URL: "https://gw.example/private" };
+    writeFileSync(join(dir, "bin/curl"), `#!/bin/sh
+set -eu
+token=$(cat "$TG_BRIDGE_STATE_DIR/control-$TG_BRIDGE_PORT.token")
+case "$*" in *"$token"*|*private*) exit 9 ;; esac
+IFS= read -r header
+[ "$header" = "Authorization: Bearer $token" ]
+body=$(cat /dev/fd/3)
+case "$body" in *test-pane*private*) ;; *) exit 8 ;; esac
+case "$*" in
+  *"@-"*"@/dev/fd/3"*"127.0.0.1:18999/"*) echo ok ;;
+  *) exit 7 ;;
+esac
+`, { mode: 0o755 });
+    for (const [cmd, ...args] of [["tg-send", "--text", "private"], ["tg-bind", "off"]]) {
+      const run = () => Bun.spawnSync([join(import.meta.dir, "../bin", cmd!), ...args], { env });
+      const result = run();
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.toString().trim()).toBe("ok");
+      env.TG_BRIDGE_PORT = "19000";
+      expect(run().exitCode).not.toBe(0);
+      env.TG_BRIDGE_PORT = "18999";
+    }
+  });
+  test("private state, token rotation and control authorization", async () => {
+    const state = join(cfg.stateDir, "state.json"), file = join(cfg.stateDir, `control-${cfg.port}.token`);
+    const mode = (path: string) => statSync(path).mode & 0o777;
+    store.save();
+    expect(mode(cfg.stateDir)).toBe(0o700);
+    expect(mode(state)).toBe(0o600);
+    chmodSync(cfg.stateDir, 0o755);
+    chmodSync(state, 0o644);
+    new Store(cfg.stateDir);
+    expect(mode(cfg.stateDir)).toBe(0o700);
+    expect(mode(state)).toBe(0o600);
+    const start = () => {
+      const control = createControl(cfg, tg, store, { health: () => ({ online: true }) } as any, {} as any, life);
+      control.publish(cfg.port);
+      return control;
+    };
+    start();
+    const stale = readFileSync(file, "utf8");
+    const control = start();
+    const token = readFileSync(file, "utf8");
+    expect(mode(file)).toBe(0o600);
+    expect(token.length).toBe(64);
+    expect(token !== stale).toBe(true);
+    const post = (route: string, auth: string) => control.fetch(new Request("http://127.0.0.1/" + route, {
+      method: "POST", headers: { authorization: auth, "content-type": "application/json" }, body: "{}",
+    }));
+    for (const route of ["send", "bind", "sim"]) {
+      expect((await post(route, "")).status).toBe(401);
+      expect((await post(route, `Bearer ${stale}`)).status).toBe(401);
+    }
+    expect((await post("bind", `Bearer ${token}`)).status).toBe(400);
+    expect((await control.fetch(new Request("http://127.0.0.1/health"))).status).toBe(200);
+    expect(sends).toEqual([]);
   });
   test("a new session id from Herdr is followed only if it started in this pane's folder and no other topic has it", async () => {
     state = live();
@@ -424,7 +504,7 @@ describe("backends: /new, /config, /switch, tg-bind (offline)", () => {
     try {
     writeFileSync(join(dir, "key"), "sk-test-0123456789abcd\n");
     cfg = loadConfig({ TELEGRAM_BOT_TOKEN: "fake", TG_CHAT_ID: "-1", TG_ALLOWED_USERS: "1", TG_BRIDGE_WORKDIR: dir, TG_BRIDGE_STATE_DIR: join(dir, "state"),
-      TG_BACKENDS: "gw", TG_BACKEND_GW_CMD: "claude-gw", TG_BACKEND_GW_BASE_URL: "https://gw.example", TG_BACKEND_GW_KEY_FILE: join(dir, "key"), TG_DEFAULT_BACKEND: "gw" });
+      TG_BACKENDS: "gw", TG_BACKEND_GW_CMD: "claude-gw --key private", TG_BACKEND_GW_BASE_URL: "https://private:private@gw.example/private?key=private", TG_BACKEND_GW_KEY_FILE: join(dir, "key"), TG_DEFAULT_BACKEND: "gw" });
     life = new Lifecycle(cfg, tg, store, watchers, "/bridge/tg-send");
     const { Router } = await import("../src/router");
     router = new Router(cfg, tg, store, watchers, {} as any, life);
@@ -435,7 +515,10 @@ describe("backends: /new, /config, /switch, tg-bind (offline)", () => {
     await msg("/config");
     expect(sends.at(-1)).toContain("默认端点");
     await press("pn:def");
-    expect(edits.at(-1)!.html).toContain("https://gw.example"); expect(edits.at(-1)!.html).toContain("••••abcd");
+    expect(edits.at(-1)!.html).toContain("gw.example");
+    expect(edits.at(-1)!.html).not.toContain("private");
+    expect(edits.at(-1)!.html).not.toContain("claude-gw");
+    expect(edits.at(-1)!.html).toContain("••••abcd");
     expect(edits.at(-1)!.html).not.toContain("0123456789");
     expect(datas()).toEqual(["pn:set:claude:def", "pn:set:codex:def", "pn:home"]);
     await press("pn:set:codex:def");

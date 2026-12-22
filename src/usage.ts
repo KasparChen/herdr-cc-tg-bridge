@@ -26,7 +26,7 @@ export const left = (resetsAt: number | undefined, now = Date.now()) => {
 };
 
 // "5h 7%（4h10m 后重置）· 7d 24%（4d1h）· Model 2%（4d1h）· 更新于 3 分钟前", or "" when nothing is configured
-export function limitsLine(cfg: Pick<Config, "usageFile" | "modelUsageFile">, now = Date.now()): string {
+export function limitsLine(cfg: Pick<Config, "usageFile" | "modelUsageFile" | "modelUsageLabel">, now = Date.now()): string {
   const u = readJson(cfg.usageFile);
   const f = readJson(cfg.modelUsageFile);
   const parts: string[] = [];
@@ -37,7 +37,7 @@ export function limitsLine(cfg: Pick<Config, "usageFile" | "modelUsageFile">, no
   };
   seg("5h", u?.five_hour?.used_percentage, u?.five_hour?.resets_at);
   seg("7d", u?.seven_day?.used_percentage, u?.seven_day?.resets_at);
-  seg("Model", f?.percent, f?.resets_at);
+  seg(cfg.modelUsageLabel || "Model", f?.percent, f?.resets_at);
   if (!parts.length) return "";
   const at = Math.max(u?.updated_at ?? 0, f?.fetched_at ?? 0);
   const mins = at ? Math.floor((now / 1000 - at) / 60) : -1;

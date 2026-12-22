@@ -15,5 +15,14 @@ if [ "$1" = "--text" ]; then
 else
   payload=$(python3 -c 'import json,sys,os; print(json.dumps({"pane": os.environ["HERDR_PANE_ID"], "session": os.environ.get("CODEX_THREAD_ID"), "cwd": os.getcwd(), "paths": sys.argv[1:]}))' "$@")
 fi
-curl -s -m 180 -X POST -H 'content-type: application/json' --data "$payload" "http://127.0.0.1:$PORT/send"
+case "$PORT" in *[!0-9]*) echo "Invalid TG_BRIDGE_PORT" >&2; exit 2 ;; esac
+state=${TG_BRIDGE_STATE_DIR:-"$HOME/.tg-bridge"}
+case "$state" in '~/'*) state="$HOME/${state#??}" ;; esac
+token=$(cat "$state/control-$PORT.token") || { echo "Cannot read bridge token. Check the state directory and port." >&2; exit 1; }
+[ -n "$token" ] || exit 1
+# Keep credentials and JSON (including gateway URLs) out of curl's argument list.
+printf 'Authorization: Bearer %s\n' "$token" | curl -q --noproxy '*' -sS --fail-with-body -H @- \
+  -m 180 -H 'content-type: application/json' --data-binary @/dev/fd/3 "http://127.0.0.1:$PORT/send" 3<<EOF
+$payload
+EOF
 echo

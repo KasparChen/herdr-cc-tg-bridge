@@ -5,7 +5,7 @@ import { readFileSync } from "fs";
 import type { Config } from "./config";
 import { backendName, type Backend } from "./backends";
 import type { Lifecycle } from "./lifecycle";
-import { cut, esc } from "./render";
+import { esc } from "./render";
 import type { Status } from "./status";
 import type { Store } from "./store";
 import { limitsLine } from "./usage";
@@ -21,7 +21,7 @@ export function maskKey(file?: string): string | undefined {
   if (!file) return;
   try {
     const k = readFileSync(file, "utf8").trim();
-    return k ? `••••${k.slice(-4)}${tr(`（共 ${k.length} 位）`, ` (${k.length} chars)`)}` : tr("文件是空的", "file is empty");
+    return k ? `••••${k.length > 4 ? k.slice(-4) : ""}${tr(`（共 ${k.length} 位）`, ` (${k.length} chars)`)}` : tr("文件是空的", "file is empty");
   } catch { return tr("读不到 key 文件", "cannot read the key file"); }
 }
 
@@ -36,7 +36,13 @@ export class Panel {
   }
 
   private endpoint(b: Backend): string {
-    if (b.baseUrl) return `<code>${esc(b.baseUrl)}</code>`;
+    if (b.baseUrl) {
+      try {
+        const url = new URL(b.baseUrl);
+        if (url.protocol === "https:" || url.protocol === "http:") return `<code>${esc(url.hostname)}</code>`;
+      } catch { /* Never fall back to the raw URL. */ }
+      return tr("地址已隐藏", "hidden");
+    }
     if (b.name === "claude") return tr("Anthropic 官方（订阅登录）", "Anthropic (subscription login)");
     if (b.name === "codex") return tr("OpenAI（Codex 自己的登录）", "OpenAI (Codex's own login)");
     return tr("由启动命令自己决定", "whatever the command uses");
@@ -53,7 +59,7 @@ export class Panel {
     return [
       `${tr("端点名称", "Name")}${tr("：", ": ")}<b>${esc(b.name)}</b>`,
       `${tr("类型", "Kind")}${tr("：", ": ")}${b.kind === "codex" ? "Codex" : "Claude Code"}`,
-      `${tr("启动", "Starts with")}${tr("：", ": ")}${b.cmd ? `<code>${esc(cut(b.cmd, 60))}</code>` : tr(`Herdr 内置 <code>${b.kind}</code>`, `Herdr's own <code>${b.kind}</code>`)}`,
+      `${tr("启动", "Starts with")}${tr("：", ": ")}${b.cmd ? `<code>${esc(b.name)}</code>` : tr(`Herdr 内置 <code>${b.kind}</code>`, `Herdr's own <code>${b.kind}</code>`)}`,
       `${tr("网关", "Endpoint")}${tr("：", ": ")}${this.endpoint(b)}`,
       `API key${tr("：", ": ")}${this.key(b)}`,
       tr(`话题：${n.filter(t => !t.closedAt).length} 个开着，共 ${n.length} 个`, `Topics: ${n.filter(t => !t.closedAt).length} open, ${n.length} in all`),

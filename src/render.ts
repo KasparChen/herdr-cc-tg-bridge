@@ -8,7 +8,7 @@ export const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) +
 export const fmtSecs = (s: number) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`);
 const HOME = homedir();
 
-// tool line = "{emoji} {verb} {preview}", compact progress verbs mapped onto Claude Code tool names
+// tool line = "{emoji} {verb} {preview}", verbs for Claude Code tools
 const TOOLS: Record<string, [string, string]> = {
   Bash: ["💻", "Running"], Read: ["📖", "Reading"], Write: ["✍️", "Writing"], Edit: ["🔧", "Editing"], MultiEdit: ["🔧", "Editing"],
   NotebookEdit: ["🔧", "Editing"], Grep: ["🔎", "Searching files for"], Glob: ["🔎", "Finding files"], WebSearch: ["🔍", "Searching the web for"],

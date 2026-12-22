@@ -214,7 +214,12 @@ export class Watcher {
       if (only && !only.has(it)) continue;
       if (it.html) it.state = (await this.tg.sendState(this.thread, it.html)).state;
       else {
-        it.state = await this.tg.sendFileState(this.thread, it.file!, `📎 <code>${esc(it.file!.replace(homedir(), "~"))}</code>`);
+        // A queued file may have been replaced with a link while waiting or before /resend.
+        if (!it.file || pickOutbox([it.file], this.cfg)[0] !== it.file) {
+          it.state = "failed";
+          continue;
+        }
+        it.state = await this.tg.sendFileState(this.thread, it.file, `📎 <code>${esc(it.file.replace(homedir(), "~"))}</code>`);
         log("outbox", this.thread, it.state, it.file);
       }
     }

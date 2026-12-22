@@ -118,7 +118,7 @@ export async function spawnAgent(opts: { kind: AgentKind; cmd?: string; workspac
     if (st?.error?.code && st.error.code !== "agent_pane_busy") break; // only "busy" is worth waiting for
   }
   if (!a) {
-    if (opts.cmd) log("spawn failed", opts.cmd, (await paneRead(pane)).split("\n").filter(l => l.trim()).slice(-5).join(" | ").slice(0, 400));
+    if (opts.cmd) log("custom backend spawn failed", opts.kind, pane);
     if (!opts.pane) await paneClose(pane); // do not leave an empty tab behind
     return;
   }

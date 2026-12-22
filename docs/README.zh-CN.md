@@ -68,7 +68,7 @@ cd ~/tg-sessions && ~/.local/bin/claude
 - 在 Telegram 里管理会话的全过程。`/close` 或在客户端里关闭话题，会结束会话并关闭话题；重新打开话题或直接在话题里发消息，会接着原会话；`/delete` 删除话题和会话；`/sessions` 列出全部会话。电脑上已经在聊的会话，在里面输入 `/tg-bind` 就能接到一个新话题，在手机上接着用。
 - 在话题里发文字、图片、文件，都会送进对应的会话。图片和文件先存到本地，再把路径附在消息里。
 - 每一轮回复先出一条可折叠的进度气泡，实时显示调用了哪些工具；结束后气泡标记为完成，再单独发出最终回答。
-- 会话用 Write 工具新建的交付文件（图片、PDF、Office 文档、压缩包、HTML 等）会自动发回话题。脚本生成的文件，会话会用 `tg-send` 命令主动发送。
+- 默认关闭文件自动回传。需要发文件时，在会话中运行 `tg-send`。
 - 会话弹出选择题时，话题里会出现按钮，点一下就把答案送回会话。
 - 会话起好标题后，话题名和 Herdr 标签页名会同步改成这个标题。
 - 桥接状态可以在群里的置顶消息、`/status` 命令和 Herdr Space 上的状态标签这三处看到。
@@ -106,6 +106,7 @@ cp .env.example .env
 | `TG_ALLOWED_USERS` | 是 | 允许操作的用户 ID，多个用逗号分隔。其他人发的消息一律忽略 |
 | `TG_BRIDGE_WORKDIR` | 是 | 新会话的工作目录。Claude Code 从这里读取 CLAUDE.md 和项目记忆。要用家目录下的子目录，不要直接用家目录，因为 Claude Code 每次启动都会重新问是否信任家目录 |
 | `HERDR_WORKSPACE` | 否 | 新会话开在哪个 Herdr Space，填 ID 或名字都可以。不填就开在当前 Space。Herdr 关掉最后一个标签页时会连 Space 一起关掉，填名字的话下次开会话会自动重建，填 ID 不会 |
+| `TG_AUTO_SEND_FILES` | 否 | 默认 `false`。设为 `true` 后可自动回传 Write 工具生成的文件。按真实路径排除 Claude 配置目录（含 `CLAUDE_CONFIG_DIR`）、bridge 状态目录、`.git` 和 `node_modules` |
 | `TG_AUTOSEND_EXT` | 否 | 自动回传的文件扩展名。默认不含 `md` 和 `txt`，避免把笔记和草稿发出去 |
 | `TG_CLAUDE_ARGS` | 否 | 启动新会话时附加给 `claude` 的参数 |
 | `TG_BACKENDS` | 否 | 自定义后端名，逗号分隔，例如 `gw`。每个都要配 `TG_BACKEND_<名>_CMD`（启动它的 shell 命令）；可选 `_KIND`（`claude`，默认，或 `codex`）、`_BASE_URL`（电脑会话的 `ANTHROPIC_BASE_URL` 等于它时，`/tg-bind` 认成这个后端）和 `_KEY_FILE`（启动命令读的 key 文件，`/config` 只显示末 4 位） |
@@ -182,7 +183,7 @@ Herdr 服务要等你打开 Herdr 才会运行。在那之前 bridge 能收到�
 
 用 `/tg-bind` 接过来的是电脑会话。在 Telegram 里关闭或删除它的话题，只断开 Telegram，电脑上的会话继续开着，标签页名也不变。重新打开话题、在话题里发消息，或者再运行一次 `/tg-bind`，都会重新连上原来的话题。只有装了 Herdr 的 Claude hook 之后启动的会话能绑定。
 
-每轮结束时，进度气泡的标题行会显示上下文占用，例如「ctx 43% (430k)」，超过 80% 时提醒一次。在 `.env` 里用 `TG_USAGE_FILE`、`TG_MODEL_USAGE_FILE` 指定额度文件后，置顶消息、`/status` 和 `/sessions` 会显示 5 小时、7 天和 Model 额度，文件格式见 `.env.example`。
+每轮结束时，进度气泡的标题行会显示上下文占用，例如「ctx 43% (430k)」，超过 80% 时提醒一次。在 `.env` 里用 `TG_USAGE_FILE`、`TG_MODEL_USAGE_FILE` 指定额度文件后，置顶消息、`/status` 和 `/sessions` 会显示 5 小时、7 天和模型额度。模型额度的标签由 `TG_MODEL_USAGE_LABEL` 设置，默认值为 `Model`。文件格式见 `.env.example`。
 
 在会话里用 `tg-send` 把文件或文字发回话题。
 
@@ -264,7 +265,7 @@ bridge 运行期间会用 `caffeinate` 阻止 Mac 闲置休眠，不需要时把
 1. 你在话题 A 里发消息。router 查到这个话题的绑定；如果窗格已经不在，先用 `claude --resume <会话 ID>` 接回原会话。
 2. 附件下载到 `~/.tg-bridge/inbox/<话题>/`，路径附在文字后面，一起用 `herdr agent prompt` 送进会话。
 3. 话题 A 的 Watcher 每秒查一次 Herdr 状态，并读取会话记录的新内容。工具调用写进进度气泡，最快每 1.5 秒更新一次。
-4. 会话记录里出现「本轮结束」（带正文的 `end_turn` 回复）时，气泡标记为完成并附上上下文占用，最终回答单独发出，这一轮用 Write 工具新建的交付文件按扩展名回传。这里按会话记录判断，不按 Herdr 状态判断，因为后台子任务会让会话在回答完之后很久还显示「运行中」。
+4. 会话记录里出现「本轮结束」（带正文的 `end_turn` 回复）时，气泡标记为完成并附上上下文占用，最终回答单独发出，启用自动回传后才会发送符合扩展名和路径规则的交付文件。这里按会话记录判断，不按 Herdr 状态判断，因为后台子任务会让会话在回答完之后很久还显示「运行中」。
 5. 如果会话停下来等输入，单选题做成按钮，其他情况发屏幕内容。
 
 绑定期间在电脑上输入的内容，会出现在气泡里，前面带 🖥，回答同样发到话题。
@@ -301,12 +302,16 @@ bridge 运行期间会用 `caffeinate` 阻止 Mac 闲置休眠，不需要时把
 
 设计细节和取舍见 [PRD-v1.md](PRD-v1.md)，会话生命周期见 [PRD-v2.md](PRD-v2.md)。
 
+## 本机控制口
+
+只有只读的 `GET /health` 免鉴权。每次启动时，bridge 会在独立状态目录（默认 `~/.tg-bridge`）中更新 `control-<端口>.token`。目录权限为 `0700`，令牌和状态文件为 `0600`。同一系统账户下的其他进程仍可能读取令牌。两个脚本自动读取令牌。使用自定义目录或端口时，请在调用脚本的窗格中导出相同的 `TG_BRIDGE_STATE_DIR` 和 `TG_BRIDGE_PORT`。
+
 ## 开发
 
 ```sh
 bun test                          # 单元测试
 TG_BRIDGE_SIM=1 bin/tg-bridge     # 打开本机模拟入口
-curl -X POST -H 'content-type: application/json' 127.0.0.1:18820/sim -d '{"thread":123,"text":"你好"}'
+printf 'Authorization: Bearer %s\n' "$(cat "$HOME/.tg-bridge/control-18820.token")" | curl -q --noproxy '*' -H @- -H 'content-type: application/json' 127.0.0.1:18820/sim -d '{"thread":123,"text":"你好"}'
 ```
 
-bot 收不到自己发的消息，模拟入口用来在本机冒充白名单用户发消息，做端到端测试。它只监听 127.0.0.1，只接受 JSON 请求，默认关闭。测完要关掉，开着的时候本机任何能访问这个端口的程序都能操作你的会话。
+bot 收不到自己发的消息，模拟入口用来在本机冒充白名单用户发消息，做端到端测试。它只监听 127.0.0.1，只接受 JSON 请求，默认关闭。模拟请求需要 Bearer 令牌。测试结束后关闭模拟模式，避免继续记录消息正文。

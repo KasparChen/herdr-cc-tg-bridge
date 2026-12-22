@@ -31,7 +31,7 @@ if (process.argv[2] === "--mark-offline") {
 const life = new Lifecycle(cfg, tg, store, watchers, join(import.meta.dir, "..", "bin", "tg-send"));
 const router = new Router(cfg, tg, store, watchers, status, life);
 for (const t of Object.keys(store.state.topics)) life.watch(Number(t));
-startControl(cfg, tg, store, status, router, life);
+const control = startControl(cfg, tg, store, status, router, life);
 status.start();
 tg.call("setMyCommands", { commands: COMMANDS(), scope: { type: "chat", chat_id: cfg.chatId } }).catch(() => {});
 // deleted topics send no update; probe the bindings at start and then hourly
@@ -43,6 +43,7 @@ for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   process.on(sig, async () => {
     if (stopping) return;
     stopping = true;
+    control.stop(true);
     log("stopping on", sig);
     await status.offline(sig === "SIGHUP" ? tr("终端标签页被关闭", "terminal tab closed") : tr("手动停止", "stopped by hand")).catch(() => {});
     process.exit(0);

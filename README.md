@@ -90,7 +90,7 @@ macOS 15.7, 43 GiB free on /, .gitignore has 4 rules.   ← final answer
 - **Hand over a desktop session.** Run `/tg-bind` inside a session you started on the computer: a new topic gets a handoff card and the last answer, and from then on both sides are in sync.
 - **Full lifecycle from Telegram.** `/close` (or closing the topic in the client) ends the session and closes the topic; reopening it, or writing in it, resumes the same session. `/delete` removes topic and session. `/sessions` lists everything with buttons.
 - **Live progress.** Tool calls stream into a folded bubble that is edited in place; the answer arrives as a separate message. Markdown becomes Telegram HTML, tables become bullet groups.
-- **Files both ways.** Photos and documents you send are saved locally and handed to the session as paths. Deliverables the session writes are sent back automatically; anything else it can push with `tg-send`.
+- **Files both ways.** Photos and documents you send are saved locally and handed to the session as paths. Use `tg-send` for explicit delivery. Automatic file delivery is off by default.
 - **Questions as buttons.** A single-choice `AskUserQuestion` becomes inline buttons. Other prompts arrive as a screen capture you answer with `/keys`.
 - **Context and limits.** Context use on every finished bubble, a one-time warning at 80%, and optional 5-hour / 7-day / per-model plan limits in the pinned status.
 - **Stays up.** A supervisor restarts the bridge on crash, polling retries forever through network loss, a LaunchAgent starts it at login, and `caffeinate` keeps the Mac from idle-sleeping while it runs.
@@ -153,7 +153,7 @@ Three rules keep the design small:
 1. You write in topic A. The router looks up the binding; if the pane is gone it resumes the session first (`claude --resume <id>`).
 2. Attachments are downloaded to `~/.tg-bridge/inbox/<topic>/` and their paths are appended to the text, which goes in with `herdr agent prompt`.
 3. Topic A's Watcher sees Herdr switch to `working` and reads new transcript lines. Tool calls go into the bubble, edited at most every 1.5 s.
-4. When the transcript shows the end of the turn (an `end_turn` reply carrying text), the bubble is marked done with the context reading, the answer is sent, and files the turn wrote with the Write tool are sent back if their extension is on the list. Waiting for the transcript, not for Herdr's status, matters because background agents keep the session `working` long after the reply is done.
+4. When the transcript shows the end of the turn (an `end_turn` reply carrying text), the bubble is marked done with the context reading, the answer is sent, and files the turn wrote with the Write tool are sent back only when automatic delivery is enabled and the file passes the extension and path checks. Waiting for the transcript, not for Herdr's status, matters because background agents keep the session `working` long after the reply is done.
 5. If Claude stops for input instead, a single-choice question becomes buttons; anything else is shown as a screen capture.
 
 Text typed on the computer in a bound session shows up in the bubble with a 🖥 prefix, and its answer is sent to the topic too.
@@ -215,10 +215,12 @@ The installer does all of this for you. These are the same steps by hand, for Li
    | `TG_ALLOWED_USERS` | yes | Comma-separated user ids allowed to drive sessions; everyone else is ignored |
    | `TG_BRIDGE_WORKDIR` | yes | Working directory for new sessions (where `CLAUDE.md` is picked up). Use a folder inside your home directory, not the home directory itself: Claude Code asks again on every start whether to trust it |
    | `HERDR_WORKSPACE` | no | Herdr workspace (id or label) for new sessions. Herdr closes a workspace with its last tab; a label is then created again for the next session, an id is not |
+   | `TG_AUTO_SEND_FILES` | no | Enable automatic file delivery with `true` (default `false`). Excludes Claude configuration directories (including `CLAUDE_CONFIG_DIR`), bridge state, `.git` and `node_modules` |
    | `TG_AUTOSEND_EXT` | no | Extensions sent back automatically; `md` and `txt` are off by default |
    | `TG_CLAUDE_ARGS` | no | Extra arguments for `claude` in new sessions |
    | `TG_BACKENDS` | no | Custom backends, comma separated, e.g. `gw`. Each needs `TG_BACKEND_<NAME>_CMD` (the shell command that starts it); optional `_KIND` (`claude`, default, or `codex`) `_BASE_URL` (a desktop session whose `ANTHROPIC_BASE_URL` equals it is recognised as this backend by `/tg-bind`) and `_KEY_FILE` (the key file the command reads; `/config` shows only its last 4 characters) |
    | `TG_DEFAULT_BACKEND` | no | Backend for `/new name` and topics created in the client until `/config` changes it: `claude` (default), `codex` or a custom one |
+   | `TG_MODEL_USAGE_LABEL` | no | Display name for the model limit (default `Model`) |
    | `TG_USAGE_FILE`, `TG_MODEL_USAGE_FILE` | no | JSON files with plan limits to display (format in `.env.example`) |
    | `TG_BRIDGE_LANG` | no | Language of the bot's messages: `en` (default) or `zh` |
    | `TG_BRIDGE_CAFFEINATE` | no | `0` lets the Mac idle-sleep while the bridge runs |
@@ -306,16 +308,20 @@ Not yet verified with real Telegram input: tapping the question buttons, closing
 - Herdr's server must be running (open Herdr once after boot); the bridge does not start it.
 - The bot's own messages (status, notices, buttons, the `/` menu) are in English or Chinese, set by `TG_BRIDGE_LANG` (`en` by default; the installer writes the language you ran it in). Other languages need a third string in each `tr()` call in `src/`.
 
+## Local control
+
+Only `GET /health` is public on loopback. Each start replaces `control-<port>.token` in the dedicated state directory (default `~/.tg-bridge`). The directory is private (0700), and the token and state files are owner-only (0600). Other processes running as the same OS user can still read the token. The helpers read it automatically. For a custom location or port, export the same `TG_BRIDGE_STATE_DIR` and `TG_BRIDGE_PORT` in the calling pane.
+
 ## Development
 
 ```sh
 bun test                          # unit tests
 TG_BRIDGE_SIM=1 bin/tg-bridge     # enable the local simulation endpoint
-curl -X POST -H 'content-type: application/json' 127.0.0.1:18820/sim -d '{"thread":123,"text":"hello"}'
-curl -X POST -H 'content-type: application/json' 127.0.0.1:18820/sim -d '{"callback":"lc:close:123"}'
+printf 'Authorization: Bearer %s\n' "$(cat "$HOME/.tg-bridge/control-18820.token")" | curl -q --noproxy '*' -H @- -H 'content-type: application/json' 127.0.0.1:18820/sim -d '{"thread":123,"text":"hello"}'
+printf 'Authorization: Bearer %s\n' "$(cat "$HOME/.tg-bridge/control-18820.token")" | curl -q --noproxy '*' -H @- -H 'content-type: application/json' 127.0.0.1:18820/sim -d '{"callback":"lc:close:123"}'
 ```
 
-A bot never receives its own messages, so `/sim` (127.0.0.1 only, JSON only, off by default) injects messages and button taps as the first allowed user, and the text of everything the bot sends is echoed to the log. Turn it off when you are done: anything on this machine that can reach the port can drive your sessions while it is on.
+A bot never receives its own messages, so `/sim` (127.0.0.1 only, JSON only, off by default) injects messages and button taps as the first allowed user, and the text of everything the bot sends is echoed to the log. Turn it off after testing to stop message logging.
 
 ## License
 

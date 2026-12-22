@@ -1,5 +1,6 @@
 // Persistent bridge state: Telegram update offset and topic <-> pane bindings.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
+import { randomUUID } from "crypto";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
 import { join } from "path";
 import type { AgentKind } from "./providers";
 
@@ -17,17 +18,30 @@ export type Binding = {
 };
 export type State = { offset: number; topics: Record<string, Binding>; statusMessage?: number; defaultBackend?: string };
 
+// Never expose a partially written file or reuse a stale, permissive temporary file.
+export function writePrivate(file: string, data: string) {
+  const tmp = `${file}.${randomUUID()}.tmp`;
+  writeFileSync(tmp, data, { flag: "wx", mode: 0o600 });
+  renameSync(tmp, file);
+}
+
 export class Store {
   state: State;
   private file: string;
   constructor(dir: string) {
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (!lstatSync(dir).isDirectory()) throw new Error("Use a dedicated state directory, not a symlink");
+    chmodSync(dir, 0o700);
     this.file = join(dir, "state.json");
-    this.state = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : { offset: 0, topics: {} };
+    this.state = { offset: 0, topics: {} };
+    if (existsSync(this.file)) {
+      if (!lstatSync(this.file).isFile()) throw new Error("state.json must be a regular file");
+      chmodSync(this.file, 0o600);
+      this.state = JSON.parse(readFileSync(this.file, "utf8"));
+    }
   }
   save() {
-    writeFileSync(this.file + ".tmp", JSON.stringify(this.state, null, 2));
-    renameSync(this.file + ".tmp", this.file);
+    writePrivate(this.file, JSON.stringify(this.state, null, 2));
   }
   remove(thread: number) {
     delete this.state.topics[thread];

@@ -11,7 +11,7 @@ Bun + TypeScript, no runtime dependencies. Read `README.md` for what it does, `d
 ## Verify changes
 
 - `bun test` for render / transcript / outbox / config.
-- End to end: set `TG_BRIDGE_SIM=1`, restart, then `curl -X POST -H 'content-type: application/json' 127.0.0.1:18820/sim -d '{"thread":N,"text":"..."}'` (also `{"text":"/new"}`, `{"thread":N,"message":{"photo":[{"file_id":"..."}]}}`, service messages such as `{"thread":N,"message":{"forum_topic_closed":{}}}`, and button presses `{"callback":"lc:resume:N"}`). In sim mode the text of every sent or edited message is echoed to the bridge log (`echo ...`), since the bot cannot read its own messages. Turn sim off afterwards.
+- End to end: set `TG_BRIDGE_SIM=1`, restart, then `printf 'Authorization: Bearer %s\n' "$(cat "$HOME/.tg-bridge/control-18820.token")" | curl -q --noproxy '*' -H @- -H 'content-type: application/json' 127.0.0.1:18820/sim -d '{"thread":N,"text":"..."}'` (also `{"text":"/new"}`, `{"thread":N,"message":{"photo":[{"file_id":"..."}]}}`, service messages such as `{"thread":N,"message":{"forum_topic_closed":{}}}`, and button presses `{"callback":"lc:resume:N"}`). In sim mode the text of every sent or edited message is echoed to the bridge log (`echo ...`), since the bot cannot read its own messages. Turn sim off afterwards.
 - Restart after code changes: kill the `bun src/main.ts` child with `kill -9` and the supervisor restarts it. SIGINT/SIGTERM/SIGHUP mean "stop" and the supervisor exits too.
 
 ## Known behaviour (verified)

@@ -13,6 +13,8 @@ export type Config = {
   stateDir: string;
   port: number;
   sim: boolean;
+  autoSendFiles: boolean;
+  claudeConfigDir?: string;
   autosendExt: Set<string>;
   claudeArgs: string[];
   agentKind: AgentKind;
@@ -23,6 +25,7 @@ export type Config = {
   onlineWindowSec: number;
   statusPauseAfter: number; // abnormal and unchanged this many beats in a row -> stop editing the pinned status
   usageFile?: string;     // JSON with five_hour / seven_day used_percentage + resets_at (Claude Code status line data)
+  modelUsageLabel?: string;
   modelUsageFile?: string; // JSON with percent + resets_at for a per-model weekly limit
 };
 
@@ -55,6 +58,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     stateDir: expand(env.TG_BRIDGE_STATE_DIR?.trim() || join(homedir(), ".tg-bridge")),
     port: Number(env.TG_BRIDGE_PORT ?? 18820),
     sim: env.TG_BRIDGE_SIM === "1",
+    autoSendFiles: /^(1|true)$/i.test(env.TG_AUTO_SEND_FILES?.trim() ?? ""),
+    claudeConfigDir: env.CLAUDE_CONFIG_DIR?.trim() ? expand(env.CLAUDE_CONFIG_DIR.trim()) : undefined,
     autosendExt: new Set((env.TG_AUTOSEND_EXT ?? DEFAULT_EXT).split(",").map(s => s.trim().toLowerCase().replace(/^\./, "")).filter(Boolean)),
     claudeArgs: (env.TG_CLAUDE_ARGS ?? "").split(/\s+/).filter(Boolean),
     agentKind: kind,
@@ -65,6 +70,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     onlineWindowSec: Number(env.TG_ONLINE_WINDOW ?? 90),
     statusPauseAfter: Number(env.TG_STATUS_PAUSE_AFTER ?? 3),
     usageFile: env.TG_USAGE_FILE?.trim() ? expand(env.TG_USAGE_FILE.trim()) : undefined,
+    modelUsageLabel: env.TG_MODEL_USAGE_LABEL?.trim() || "Model",
     modelUsageFile: env.TG_MODEL_USAGE_FILE?.trim() ? expand(env.TG_MODEL_USAGE_FILE.trim()) : undefined,
   };
 }

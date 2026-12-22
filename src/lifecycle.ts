@@ -15,9 +15,10 @@ import { parseCtx } from "./usage";
 import { tr } from "./i18n";
 import { backendName, detectBackend, type Backend } from "./backends";
 
-const SPAWN_PROMPT = (kind: AgentKind, tgSend: string) =>
+const SPAWN_PROMPT = (kind: AgentKind, tgSend: string, autoSend: boolean) =>
   `This ${kind === "codex" ? "Codex" : "Claude Code"} session is being driven from a Telegram forum topic through tg-bridge; the user reads your replies on a phone. ` +
-  (kind === "claude" ? `Files you create with the Write tool in common deliverable formats are sent to the user automatically at the end of the turn. ` +
+  (kind === "claude" && !autoSend ? `Automatic file delivery is off. Only when the user requests delivery, run: ${tgSend} <path> [<path> ...]. `
+  : kind === "claude" ? `Files you create with the Write tool in common deliverable formats are sent to the user automatically at the end of the turn. ` +
   `For anything else the user should receive (files produced by scripts or commands, screenshots, existing files), run: ${tgSend} <path> [<path> ...]. `
   : `To send the user a file (anything you produced, screenshots, existing files), run: ${tgSend} <path> [<path> ...]. ` +
     `It posts to the bridge on 127.0.0.1, so a sandbox without network makes it fail (curl exit code 7); then run it again with escalated permissions. `) +
@@ -165,7 +166,7 @@ export class Lifecycle {
     const extra = be.kind === "codex" ? this.cfg.codexArgs : this.cfg.claudeArgs;
     return H.spawnAgent({
       kind: be.kind, cmd: be.cmd, workspace: o.workspace, cwd: o.cwd, label: o.label, agent: `tg-${o.thread}`, pane: o.pane,
-      args: launchArgs(be.kind, o.session, extra, SPAWN_PROMPT(be.kind, this.tgSendPath),
+      args: launchArgs(be.kind, o.session, extra, SPAWN_PROMPT(be.kind, this.tgSendPath, this.cfg.autoSendFiles),
         be.kind === "codex" ? await codexInstructions(extra, o.cwd) : undefined),
     });
   }

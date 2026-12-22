@@ -11,5 +11,14 @@ PORT="${TG_BRIDGE_PORT:-18820}"
 off=false
 [ "${1:-}" = "off" ] && off=true
 payload=$(python3 -c 'import json,os,sys; print(json.dumps({"pane": os.environ["HERDR_PANE_ID"], "session": os.environ.get("CODEX_THREAD_ID"), "base_url": os.environ.get("ANTHROPIC_BASE_URL"), "off": sys.argv[1] == "true"}))' "$off")
-curl -s -m 60 -X POST -H 'content-type: application/json' --data "$payload" "http://127.0.0.1:$PORT/bind" || { echo '{"ok":false,"error":"bridge not running"}'; exit 1; }
+case "$PORT" in *[!0-9]*) echo "Invalid TG_BRIDGE_PORT" >&2; exit 2 ;; esac
+state=${TG_BRIDGE_STATE_DIR:-"$HOME/.tg-bridge"}
+case "$state" in '~/'*) state="$HOME/${state#??}" ;; esac
+token=$(cat "$state/control-$PORT.token") || { echo "Cannot read bridge token. Check the state directory and port." >&2; exit 1; }
+[ -n "$token" ] || exit 1
+# Keep credentials and JSON (including gateway URLs) out of curl's argument list.
+printf 'Authorization: Bearer %s\n' "$token" | curl -q --noproxy '*' -sS --fail-with-body -H @- \
+  -m 60 -H 'content-type: application/json' --data-binary @/dev/fd/3 "http://127.0.0.1:$PORT/bind" 3<<EOF
+$payload
+EOF
 echo
